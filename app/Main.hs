@@ -1,6 +1,7 @@
 module Main (main) where
 
 import System.Random
+import System.Random.Shuffle (shuffleM)
 import Math.Geometry.Grid.Octagonal (rectOctGrid, RectOctGrid)
 import Math.Geometry.Grid (size, distance, minimalPaths, Grid (viewpoint))
 import Data.List (isPrefixOf)
@@ -15,8 +16,7 @@ data GameState = GameState
     {
         playerHP :: Int
         , playerPos :: (Int, Int)
-        , monsterHP :: Int
-        , monsterPos :: (Int, Int)
+        , monsters :: [Monster]
         , board :: RectOctGrid
         , turnNumber :: Int
     }
@@ -33,15 +33,16 @@ main = do
     putStrLn "Please enter your name:"
     name <- getLine
     print $ "Hello, " ++ name
+    ms <- createMonstersPure 3 brd pPos
     let initialState =
-            GameState 10 (0,0) 10 (9,9) (rectOctGrid 10 10) 1
-
+            GameState 10 (0,0) ms (rectOctGrid 10 10) 1
+    
     evalStateT gameLoop initialState
 --    runGame $ GameState 10 (0,0) 10 (9,9) (rectOctGrid 10 10) 0
 
 gameLoop :: Game ()
 gameLoop = do
-    gs@(GameState pHP pPos mHP mPos brd turn) <- get
+    gs@(GameState pHP pPos ms brd turn) <- get
     liftIO $ putStrLn 
         $ "Your HP: " ++ show pHP ++ 
         "\nMonster HP: " ++ show mHP ++
@@ -86,11 +87,11 @@ handleAttack = do
                     gameLoop
         else do
             liftIO $ putStrLn "You are out of range!"
-            gameLoop
+            gameLoop 
 
 handleMonsterAction :: Game ()
 handleMonsterAction = do
-    gs@(GameState pHP pPos mHP mPos brd turn) <- get
+    gs@(GameState pHP pPos (m:ms) brd turn) <- get
     let dist = distance brd pPos mPos
 
     if odd turn
@@ -106,11 +107,11 @@ handleMonsterAction = do
                 liftIO $
                     putStrLn $
                         "Monster attacks you for " ++ show monsterDmg ++ " damage!"
-                modify (\s -> s { playerHP = pHP - monsterDmg })
+                modify (\s -> s { playerHP = pHP - monsterDmg }) 
 
 handleMove :: Direction -> Game ()
 handleMove dir = do
-    gs@(GameState pHP pPos mHP mPos brd turn) <- get
+    gs@(GameState pHP pPos ms brd turn) <- get
     let (dx, dy) = directionDelta dir
         newPos   = (fst pPos + dx, snd pPos + dy)
 
@@ -126,7 +127,7 @@ handleMove dir = do
 
 handleItem :: ItemType -> Game ()
 handleItem itemType = do
-    gs@(GameState pHP pPos mHP mPos brd turn) <- get
+    gs@(GameState pHP pPos ms brd turn) <- get
     case show itemType of 
         "potion" -> do 
             handleMonsterAction
@@ -141,87 +142,6 @@ handleItem itemType = do
             liftIO $ putStrLn "Invalid item"
     gameLoop
 
-
-
-{-runGame :: GameState -> IO ()
-runGame gs@(GameState pHP pPos mHP mPos brd turn) = 
-    do 
-        putStrLn 
-            $ "Your HP: " ++ show pHP ++ 
-            "\nMonster HP: " ++ show mHP ++
-            "\nWhat do you want to do?" ++
-            "\n1. attack (range: 4)" ++
-            "\n2. move (N/S/W/E/NW/NE/SW/SE)" ++
-            "\n3. use item (syntax: item [type] e.g. item potion)" ++
-            "\nThe monster moves or attacks every even (2, 4, 6...) turn and has range of 2" ++
-            "\nTurn number: " ++ show turn ++
-            "\n" ++ show (size brd) ++
-            "\n" ++ show (distance brd pPos mPos) ++
-            "\n" ++ show (minimalPaths brd pPos mPos) ++
-            "\n" ++ drawBoard gs
-        cmd <- getLine
-        case parseCommand cmd of
-            Attack        -> handleAttack gs
-            Move dir      -> handleMove dir gs
-            Item itemType -> handleItem itemType gs
-            Invalid       -> runGame gs
-
-handleItem :: ItemType -> GameState -> IO ()
-handleItem itemType gs@(GameState pHP pPos mHP mPos brd turn)  =
-    if show itemType == "potion" then do
-        let updatedState = gs {playerHP = min (pHP + 5) 10 }
-        newState <- handleMonsterAction updatedState
-        runGame newState
-    else if show itemType == "bomb" then do
-        let updatedState = gs
-        newState <- handleMonsterAction updatedState
-        runGame newState
-    else if show itemType == "jetpack" then do 
-        let updatedState = gs
-        newState <- handleMonsterAction updatedState
-        runGame newState
-    else runGame gs
-
-{-handleAttack :: GameState -> IO ()
-handleAttack gs@(GameState pHP pPos mHP mPos brd turn) = 
-    if distance brd pPos mPos < 5 then                 
-        do 
-            playerDmg <- randomRIO (0 :: Int, 5)
-            putStrLn $ "You hit the monster for " ++ show playerDmg ++ 
-                " hitpoints!"
-            if mHP - playerDmg <= 0 
-                then putStrLn "The monster is defeated! You won!"
-                else do
-                    let updatedState = gs {
-                        monsterHP = mHP - playerDmg,
-                        turnNumber = turn + 1
-                    }
-                    newState <- handleMonsterAction updatedState
-                    runGame newState
-        else do
-            putStrLn "You are out of range!"
-            runGame $ gs
--}
-handleMove :: Direction -> GameState -> IO ()
-handleMove dir gs@(GameState pHP pPos mHP mPos brd turn) = do
-
-    let (dx, dy) = directionDelta dir
-        newPos   = (fst pPos + dx, snd pPos + dy)
-
-    if not (isInsideBoard brd newPos)
-        then do
-            putStrLn "Movement not possible."
-            runGame gs
-        else do
-            putStrLn $ "You move " ++ show dir ++ "."
-            let updatedState = gs {
-                    playerPos = newPos,
-                    turnNumber = turn + 1
-                }
-
-            newState <- handleMonsterAction updatedState
-            runGame newState
-
 {-handleMonsterAction :: GameState -> IO GameState
 handleMonsterAction gs@(GameState pHP pPos mHP mPos brd turn)
     | odd turn = return gs  
@@ -235,7 +155,7 @@ handleMonsterAction gs@(GameState pHP pPos mHP mPos brd turn)
         return gs { playerHP = pHP - monsterDmg }
   where
     dist = distance brd pPos mPos
--}-}
+-}
 data Command = Attack | Move Direction | Item ItemType | Invalid
 data ItemType = Potion | Bomb | Jetpack
 instance Show ItemType where
@@ -274,6 +194,23 @@ parseCommand s
 parseCommand _ = Invalid
 
 drawBoard :: GameState -> String
+drawBoard gs =
+    let brd      = board gs
+        pPos     = playerPos gs
+        msPos    = map pos (monsters gs)
+        (width, height) = size brd
+    in unlines [ drawRow y width pPos msPos | y <- [0 .. height - 1] ]
+
+drawRow :: Int -> Int -> (Int, Int) -> [(Int, Int)] -> String
+drawRow y width pPos msPos =
+    concat [ drawPoint (x, y) pPos msPos | x <- [0 .. width - 1] ]
+
+drawPoint :: (Int, Int) -> (Int, Int) -> [(Int, Int)] -> String
+drawPoint coord pPos msPos
+    | coord == pPos         = " P "
+    | coord `elem` msPos    = " M "
+    | otherwise             = " . "
+{-drawBoard :: GameState -> String
 drawBoard (GameState _ pPos _ mPos brd _) = 
     drawRows brd (0, 0) pPos [mPos]
 
@@ -289,7 +226,7 @@ drawPoint curPos pPos msPos =
     if curPos `elem` msPos then " M "
         else if curPos == pPos then " P "
     else " . "
-
+-}
 findNextPos :: (Int, Int) -> (Int, Int) -> RectOctGrid -> (Int, Int)
 findNextPos pPos mPos brd = (minimalPaths brd mPos pPos !! 0) !! 1
 
@@ -309,7 +246,23 @@ isInsideBoard brd (x, y) =
     x < fst (size brd) &&
     y < snd (size brd)
 
-createMonsters :: Int -> RectOctGrid -> [Monster]
-createMonsters 0 brd = []
---createMonsters amount brd = Monster 5 
+
+
+createMonsters :: Int -> Game ()
+createMonsters amount = do
+    gs@(GameState pHP pPos mHP mPos brd turn) <- get
+    
+    let possibleCoords =
+            filter (\x -> snd x > 3)
+            (viewpoint brd pPos)
+
+        possibleMonsterPositions =
+            map fst possibleCoords
+
+    shuffled <- liftIO $ shuffleM possibleMonsterPositions
+    modify (\s -> s { monsters = createMonstersHelper (take amount shuffled)})
+
+createMonstersHelper :: [(Int, Int)] -> [Monster]
+createMonstersHelper [] = []
+createMonstersHelper (x:posList) = Monster 10 x : createMonstersHelper posList
 

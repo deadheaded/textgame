@@ -37,6 +37,7 @@ library
       base >=4.7 && <5
     , grid
     , random
+    , random-shuffle
     , transformers
   default-language: Haskell2010
 
@@ -53,6 +54,7 @@ executable textgame-exe
       base >=4.7 && <5
     , grid
     , random
+    , random-shuffle
     , textgame
     , transformers
   default-language: Haskell2010
@@ -71,6 +73,7 @@ test-suite textgame-test
       base >=4.7 && <5
     , grid
     , random
+    , random-shuffle
     , textgame
     , transformers
   default-language: Haskell2010
