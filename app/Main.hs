@@ -27,6 +27,7 @@ data Monster = Monster
         hp :: Int
         , pos :: (Int, Int)
     }
+    deriving (Eq)
 
 main :: IO ()
 main = do
@@ -89,6 +90,7 @@ handleAttack = do
                 if (hp mon) - playerDmg <= 0
                     then 
                         modify (\s -> s {
+                            monsters = filter (\x -> pos x /= pos mon) ms,
                             turnNumber = turn +1 
                         })
                     else do
@@ -97,8 +99,8 @@ handleAttack = do
                             --monsterHP = mHP - playerDmg,
                             turnNumber = turn + 1
                         })
-                        handleMonsterAction
-                        gameLoop
+                handleMonsterAction
+                gameLoop            
             else do
                 liftIO $ putStrLn "You are out of range!"
                 gameLoop 
@@ -115,9 +117,42 @@ findClosestMonster brd pPos ms = foldr
 handleMonsterAction :: Game ()
 handleMonsterAction = do
     gs@(GameState pHP pPos ms brd turn) <- get
-    let dist = distance brd pPos (9, 9)
+    if odd turn 
+        then return ()
+        else do
+            totalDmg <- liftIO $ calculateMonsterDamage brd pPos ms
+            liftIO $
+                putStrLn ("Monsters deal " ++ show totalDmg ++ " total damage!")
+            modify (\s -> s { playerHP = pHP - totalDmg })
+            handleMonsterMovement 
 
-    if odd turn
+monsterDamage :: RectOctGrid
+              -> (Int, Int)
+              -> Monster
+              -> IO Int
+monsterDamage brd pPos m =
+    if distance brd pPos (pos m) <= 2
+        then randomRIO (0,2)
+        else return 0
+
+calculateMonsterDamage :: RectOctGrid
+                       -> (Int, Int)
+                       -> [Monster]
+                       -> IO Int
+calculateMonsterDamage brd pPos ms = do
+    damages <- mapM (monsterDamage brd pPos) ms
+    return (sum damages)
+
+handleMonsterMovement :: Game ()
+handleMonsterMovement = do
+    gs@(GameState pHP pPos ms brd turn) <- get
+    modify (\s -> s { monsters = map (\x -> 
+        if distance brd pPos (pos x) > 3 
+            then Monster (hp x) ((minimalPaths brd (pos x) pPos !! 0) !! 1)
+            else x 
+    ) ms })
+
+{-    if odd turn
         then return ()
         else if dist > 3
             then do
@@ -131,6 +166,7 @@ handleMonsterAction = do
                     putStrLn $
                         "Monster attacks you for " ++ show monsterDmg ++ " damage!"
                 modify (\s -> s { playerHP = pHP - monsterDmg }) 
+-}
 
 handleMove :: Direction -> Game ()
 handleMove dir = do
