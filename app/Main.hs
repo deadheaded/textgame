@@ -33,7 +33,9 @@ main = do
     putStrLn "Please enter your name:"
     name <- getLine
     print $ "Hello, " ++ name
-    ms <- createMonstersPure 3 brd pPos
+    let brd = rectOctGrid 10 10
+        pPos = (0, 0)
+    ms <- createMonsters 3 brd pPos
     let initialState =
             GameState 10 (0,0) ms (rectOctGrid 10 10) 1
     
@@ -45,7 +47,6 @@ gameLoop = do
     gs@(GameState pHP pPos ms brd turn) <- get
     liftIO $ putStrLn 
         $ "Your HP: " ++ show pHP ++ 
-        "\nMonster HP: " ++ show mHP ++
         "\nWhat do you want to do?" ++
         "\n1. attack (range: 4)" ++
         "\n2. move (N/S/W/E/NW/NE/SW/SE)" ++
@@ -65,43 +66,65 @@ gameLoop = do
         Item itemType -> handleItem itemType
         Invalid       -> gameLoop
 
+modifyMonsters :: ([Monster] -> [Monster]) -> Game ()
+modifyMonsters f = modify (\s -> s { monsters = f (monsters s) })
+
+applyDamage :: (Int, Int) -> Int -> [Monster] -> [Monster]
+applyDamage targetPos dmg =
+  map (\m -> if pos m == targetPos then m { hp = hp m - dmg } else m)
+
 handleAttack :: Game ()
 handleAttack = do
-    gs@(GameState pHP pPos mHP mPos brd turn) <- get
+    gs@(GameState pHP pPos ms brd turn) <- get
 
-    if distance brd pPos mPos < 5
-        then do
-            playerDmg <- liftIO $ randomRIO (0,5)
-            liftIO $ putStrLn $
-                "You hit the monster for " ++ show playerDmg ++ " hitpoints!"
+    do
+        let mon = findClosestMonster brd pPos ms
+        if distance brd pPos (pos mon) < 5
+            then do
+                playerDmg <- liftIO $ randomRIO (0,5)
+                liftIO $ putStrLn $
+                    "You hit the monster for " ++ show playerDmg ++ " hitpoints!"
 
-            if mHP - playerDmg <= 0
-                then liftIO $
-                    putStrLn "The monster is defeated! You won!"
-                else do
-                    handleMonsterAction
-                    modify (\s -> s {
-                        monsterHP = mHP - playerDmg,
-                        turnNumber = turn + 1
-                    })
-                    gameLoop
-        else do
-            liftIO $ putStrLn "You are out of range!"
-            gameLoop 
+                -- Handle dead monster
+                if (hp mon) - playerDmg <= 0
+                    then 
+                        modify (\s -> s {
+                            turnNumber = turn +1 
+                        })
+                    else do
+                        modifyMonsters(applyDamage (pos mon) playerDmg)
+                        modify (\s -> s {
+                            --monsterHP = mHP - playerDmg,
+                            turnNumber = turn + 1
+                        })
+                        handleMonsterAction
+                        gameLoop
+            else do
+                liftIO $ putStrLn "You are out of range!"
+                gameLoop 
+
+findClosestMonster :: RectOctGrid -> (Int, Int) -> [Monster] -> Monster
+findClosestMonster brd pPos ms = foldr 
+    (\x acc -> 
+    if distance brd pPos (pos x) < distance brd pPos (pos acc) 
+        then x
+        else acc
+    ) (ms !! 0) ms
+
 
 handleMonsterAction :: Game ()
 handleMonsterAction = do
-    gs@(GameState pHP pPos (m:ms) brd turn) <- get
-    let dist = distance brd pPos mPos
+    gs@(GameState pHP pPos ms brd turn) <- get
+    let dist = distance brd pPos (9, 9)
 
     if odd turn
         then return ()
         else if dist > 3
             then do
                 let newMPos =
-                        (minimalPaths brd mPos pPos !! 0) !! 1
+                        (minimalPaths brd (9, 9) pPos !! 0) !! 1
                 liftIO $ putStrLn "Monster moves closer!"
-                modify (\s -> s { monsterPos = newMPos })
+--                modify (\s -> s { monsterPos = newMPos })
             else do
                 monsterDmg <- liftIO $ randomRIO (0,2)
                 liftIO $
@@ -134,7 +157,7 @@ handleItem itemType = do
             modify (\s -> s { playerHP = min (pHP + 5) 10, turnNumber = turn + 1 })
         "jetpack" -> do
             handleMonsterAction
-            let possibleCoords = filter (\x -> ((snd x > 0 && snd x < 5) && fst x /= mPos) ) (viewpoint brd pPos)
+            let possibleCoords = filter (\x -> ((snd x > 0 && snd x < 5) && fst x /= (9, 9)) ) (viewpoint brd pPos)
             index <- randomRIO (0, ((length possibleCoords) - 1))
             modify (\s -> s { playerPos = fst (possibleCoords !! index), turnNumber = turn + 1 })
             liftIO $ putStrLn "You fly to a random location!"
@@ -248,9 +271,9 @@ isInsideBoard brd (x, y) =
 
 
 
-createMonsters :: Int -> Game ()
-createMonsters amount = do
-    gs@(GameState pHP pPos mHP mPos brd turn) <- get
+createMonsters :: Int -> RectOctGrid -> (Int, Int) -> IO [Monster]
+createMonsters amount brd pPos = do
+--    gs@(GameState pHP pPos ms brd turn) <- get
     
     let possibleCoords =
             filter (\x -> snd x > 3)
@@ -260,7 +283,8 @@ createMonsters amount = do
             map fst possibleCoords
 
     shuffled <- liftIO $ shuffleM possibleMonsterPositions
-    modify (\s -> s { monsters = createMonstersHelper (take amount shuffled)})
+    return $ map (Monster 10) (take amount shuffled)
+    --modify (\s -> s { monsters = createMonstersHelper (take amount shuffled)})
 
 createMonstersHelper :: [(Int, Int)] -> [Monster]
 createMonstersHelper [] = []
