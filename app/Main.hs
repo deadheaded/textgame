@@ -53,7 +53,7 @@ gameLoop = do
         "\n2. move (N/S/W/E/NW/NE/SW/SE)" ++
         "\n3. use item (syntax: item [type] e.g. item potion)" ++
         "\nPossible items: potion (heals 5 hp), jetpack (fly to a random location within 5 tiles), \n bomb (throw a bomb at a monster, has a chance to detonate when you're throwing it)" ++
-        "\nThe monster moves or attacks every even (2, 4, 6...) turn and has range of 2" ++
+        "\nThe monsters move or attack every even (2, 4, 6...) turn and have a range of 2" ++
         "\nTurn number: " ++ show turn ++
 --        "\n" ++ show (size brd) ++
 --        "\n" ++ show (distance brd pPos mPos) ++
@@ -148,8 +148,11 @@ handleMonsterMovement = do
     gs@(GameState pHP pPos ms brd turn) <- get
     modify (\s -> s { monsters = map (\x -> 
         if distance brd pPos (pos x) > 3 
-            then Monster (hp x) ((minimalPaths brd (pos x) pPos !! 0) !! 1)
-            else x 
+            then do
+                let possibleMoves = map (\path -> path !! 1) (minimalPaths brd (pos x) pPos)
+                let newPos = findSuitableMove ms brd possibleMoves (pos x) pPos
+                Monster (hp x) newPos
+        else x 
     ) ms })
 
 {-    if odd turn
@@ -174,7 +177,7 @@ handleMove dir = do
     let (dx, dy) = directionDelta dir
         newPos   = (fst pPos + dx, snd pPos + dy)
 
-    if not (isInsideBoard brd newPos)
+    if not (isInsideBoard brd newPos) || not (checkMonstersPos ms newPos)
         then do
             liftIO $ putStrLn "Movement not possible."
             gameLoop
@@ -201,6 +204,20 @@ handleItem itemType = do
             liftIO $ putStrLn "Invalid item"
     gameLoop
 
+checkMonstersPos :: [Monster] -> (Int, Int) -> Bool
+checkMonstersPos (m:ms) tile = do
+    if pos m == tile then False
+    else checkMonstersPos ms tile
+
+checkMonstersPos [] _ = True
+
+findSuitableMove :: [Monster] -> RectOctGrid -> [(Int, Int)] -> (Int, Int) -> (Int, Int) -> (Int, Int)
+findSuitableMove ms brd (move:moves) mPos pPos = do
+    if move == pPos || not (checkMonstersPos ms move)
+        then findSuitableMove ms brd moves mPos pPos
+    else move
+
+findSuitableMove _ _ [] mPos _ = mPos 
 {-handleMonsterAction :: GameState -> IO GameState
 handleMonsterAction gs@(GameState pHP pPos mHP mPos brd turn)
     | odd turn = return gs  
@@ -304,8 +321,6 @@ isInsideBoard brd (x, y) =
     x >= 0 && y >= 0 &&
     x < fst (size brd) &&
     y < snd (size brd)
-
-
 
 createMonsters :: Int -> RectOctGrid -> (Int, Int) -> IO [Monster]
 createMonsters amount brd pPos = do
